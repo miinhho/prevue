@@ -13,7 +13,7 @@ from launcher import prevue_background as bg, prevue_plan as plan, prevue_prepar
 from launcher.call import worker_argv
 from launcher.prevue_result import exit_code, placed
 from launcher.process import archive_log, cache_args, checksum, mtime
-from launcher.runtime import ResultError, Runtime, baked, blocked_at, err, fail, toolchain
+from launcher.runtime import ResultError, Runtime, android_env, baked, blocked_at, err, fail, toolchain
 from launcher.seats import absolute, key_of_status, object_of, read, repo_key, repo_root, start_paths, target_of
 from launcher.warmup import Warmup
 
@@ -42,6 +42,9 @@ def server_flags(given):
 def open_viewer(url, disabled=False):
     if disabled or os.environ.get("CODEX_SANDBOX") == "seatbelt":
         return False
+    if os.name == "nt":
+        import webbrowser
+        return webbrowser.open(url)
     opener = shutil.which("open") or shutil.which("xdg-open")
     if opener:
         try:
@@ -52,6 +55,9 @@ def open_viewer(url, disabled=False):
 
 
 def pid_alive(pid):
+    if os.name == "nt":
+        from launcher.server_records import signal0
+        return signal0(pid) != "esrch"
     try:
         os.kill(pid, 0)
         return True
@@ -142,7 +148,7 @@ class Launcher(Runtime):
                                     env=dict(env, GRADLE_FLAGS=" ".join(opts)), stdout=sys.stderr)
             if result.returncode:
                 fail("Couldn't build this checkout's executable — the cause is in the output above", 1)
-        command = ["./gradlew", "-q", "syncToolchain", *opts]
+        command = [str(self.dist / "toolchain/gradlew.bat") if os.name == "nt" else "./gradlew", "-q", "syncToolchain", *opts]
         try:
             result = subprocess.run(command, cwd=self.dist / "toolchain", env=env,
                                     stdout=subprocess.PIPE if offline else sys.stderr,
@@ -178,6 +184,10 @@ class Launcher(Runtime):
         return self.seats.directory / f"server-{port}.log"
 
     def log(self, given, port):
+        if os.name == "nt":
+            path = self.log_path(port)
+            count = int(given.get("lines", 40))
+            return "\n".join(read(path).splitlines()[-count:]) if count else "", int(not path.is_file())
         result = subprocess.run(["tail", "-n", str(given.get("lines", 40)), str(self.log_path(port))],
                                 stdout=subprocess.PIPE, text=True)
         return result.stdout.rstrip("\n"), result.returncode
@@ -200,6 +210,8 @@ class Launcher(Runtime):
         pid = self.pid(port)
         if pid is None or not self.seats.alive({port}):
             return True
+        if os.name == "nt":
+            return False
         for sig in (signal.SIGTERM, signal.SIGKILL):
             try:
                 os.kill(pid, sig)
@@ -275,16 +287,19 @@ class Launcher(Runtime):
 
     def copy_jars(self, settings, port):
         cp = settings["PREVUE_CP"]
-        jar = Path(cp.split(":", 1)[0])
+        jar = Path(cp.split(os.pathsep, 1)[0])
         bridge = Path(settings["PREVUE_BRIDGE"])
-        checks = subprocess.run(["cksum", str(jar), str(bridge)], stdout=subprocess.PIPE, check=False).stdout
+        if os.name == "nt":
+            checks = "".join(checksum(item.read_bytes()) for item in (jar, bridge)).encode()
+        else:
+            checks = subprocess.run(["cksum", str(jar), str(bridge)], stdout=subprocess.PIPE, check=False).stdout
         stamps = f"{int(mtime(jar))}\n{int(mtime(bridge))}\n".encode()
         key = checksum(checks + stamps)
         directory = self.seats.directory
         (directory / f"server-{port}.jarkey").write_text(key + "\n")
         jars = directory / f"jars-{key}"
         if jars.is_dir():
-            jars.touch()
+            os.utime(jars, None)
         self.sweep_jars()
         if not jars.is_dir():
             try:
@@ -341,12 +356,14 @@ class Launcher(Runtime):
                "-XX:MaxHeapFreeRatio=30", "-XX:G1PeriodicGCInterval=30000", "-Djava.awt.headless=true",
                *[f"--add-opens={pkg}=ALL-UNNAMED" for pkg in ("java.base/java.lang", "java.base/java.util",
                                                             "java.desktop/sun.awt.image", "java.base/java.nio")]]
+        if os.name == "nt":
+            jvm += ["-Dstdout.encoding=UTF-8", "-Dstderr.encoding=UTF-8"]
         aot, cache, lock = cache_args(java, [*jvm, cp], self.home / "aot")
-        run = [str(Path(java) / "bin/java"), *jvm, *aot, "-cp", cp, "prevue.server.MainKt",
+        run = [str(Path(java) / ("bin/java.exe" if os.name == "nt" else "bin/java")), *jvm, *aot, "-cp", cp, "prevue.server.MainKt",
                "--layoutlib", settings["PREVUE_LAYOUTLIB"], "--compiler", settings["PREVUE_COMPILER"],
                "--bridge", bridge, "--viewer", settings["PREVUE_VIEWER"], *server_flags(given), "--port", port, "--root", str(self.root)]
         pid_file = directory / f"server-{port}.pid"
-        env = dict(os.environ, PREVUE_PID_FILE=str(pid_file))
+        env = android_env(PREVUE_PID_FILE=str(pid_file))
         log = self.log_path(port)
         archive_log(log)
         with log.open("w") as writer:

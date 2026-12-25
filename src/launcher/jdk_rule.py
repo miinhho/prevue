@@ -255,8 +255,8 @@ def main(argv, ps_text, env):
     before = max(stamps) if stamps else None
     alive = [d[0] for d in parse_daemons(ps_text, ver or None)]
     daemons = [d for d in (repo_builds(os.path.join(gradle_home, "daemon", ver), repo, before) if repo and ver else [])
-               if os.access(os.path.join(d[2], "bin", "java"), os.X_OK)]
-    if last and not os.access(os.path.join(last, "bin", "java"), os.X_OK):
+               if jdk_find.has_java(d[2])]
+    if last and not jdk_find.has_java(last):
         last = None
     failed = failed_majors(read_runs(os.path.join(os.path.dirname(last_file), "warmup-runs.jsonl")), build_fingerprint(repo)) if repo else set()
     home, src = choose(daemons, last, alive, failed)

@@ -916,7 +916,7 @@ class Doctor(Case):
     def test_Codex_샌드박스는_넣을_값과_함께_동의를_묻는다(self):
         plan, f = self.ready_plan()
         out, _ = self.doctor(plan, f, env={"HOME": self.tmp.name, "CODEX_SANDBOX_NETWORK_DISABLED": "1"})
-        self.assertIn('writable_roots = ["%s/.prevue"]' % self.tmp.name, out["ask"])
+        self.assertIn('writable_roots = ["%s/.prevue"]' % Path(self.tmp.name).as_posix(), out["ask"])
         self.assertIn(os.path.join(self.tmp.name, ".codex", "config.toml"), out["ask"])
         self.assertNotIn("{", out["ask"].replace("{…}", ""))   # 채우지 못한 자리가 없다
         self.assertEqual(out["tell"], P.say("sandbox-restart"))
@@ -933,7 +933,7 @@ class Doctor(Case):
     def test_문장_파일은_모두_쓰인다(self):
         with open(P.__file__, encoding="utf-8") as fh:
             src = fh.read()
-        with open(SELF, encoding="utf-8") as fh:
+        with open(_SRC / "clients/cli/bin/prevue", encoding="utf-8") as fh:
             src += fh.read()             # python3 문장은 bin/prevue 가 python 없이 읽는다
         for name in sorted(n[:-4] for n in os.listdir(P.ASK_DIR)):
             with self.subTest(name=name):

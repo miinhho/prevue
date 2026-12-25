@@ -33,6 +33,8 @@ VARIANT_DIRS = ("compile_symbol_list javac runtime_library_classes_jar runtime_l
 
 def repo_key(repo):
     """저장소 루트 → ~/.prevue/projects 아래의 키. bash repo_key 와 같은 문자열이다."""
+    if os.name == "nt":
+        return os.path.normpath(repo).replace(":", "_").replace(os.sep, "_")
     return repo.lstrip("/").replace("/", "_")
 
 
@@ -69,11 +71,11 @@ def module_of(repo, path):
     d = os.path.abspath(path)
     if not os.path.isdir(d):
         d = os.path.dirname(d)
-    while d != "/" and d != repo:
+    while d != os.path.dirname(d) and d != repo:
         if d in by_dir:
             return by_dir[d]
         if os.path.isfile(os.path.join(d, "build.gradle.kts")) or os.path.isfile(os.path.join(d, "build.gradle")):
-            return ":" + os.path.relpath(d, repo).replace("/", ":")
+            return ":" + os.path.relpath(d, repo).replace(os.sep, ":")
         d = os.path.dirname(d)
     return None
 
@@ -246,6 +248,13 @@ def dump_path(projects, repo, module, variant):
     return os.path.join(projects, repo_key(repo), "%s-%s.json" % (module.lstrip(":").replace(":", "_"), variant))
 
 
+def module_output(path, directory, module_path):
+    path = path.replace(os.sep, "/")
+    if directory:
+        return path.startswith(directory.replace(os.sep, "/") + "/build/")
+    return "/" + module_path + "/build/" in path
+
+
 def dump_why(path):
     """못 쓰는 이유. 쓸 수 있으면 None.
 
@@ -265,7 +274,7 @@ def dump_why(path):
     mod = d.get("project", "").strip(":").replace(":", "/")
     at = (d.get("moduleDirs") or {}).get(d.get("project"))
     own = [q for q in d.get("projectClassPath", [])
-           if (q.startswith(at + "/build/") if at else "/%s/build/" % mod in q)] or d.get("projectClassPath", [])
+           if module_output(q, at, mod)] or d.get("projectClassPath", [])
     if own and not any(os.path.exists(q) for q in own):
         return "the outputs it points to are gone — if you cleaned, run setup again"
     changed = build_files_changed(path, d)
@@ -276,7 +285,7 @@ def dump_why(path):
 
 def build_files(repo, module):
     """저장소 상대 경로 목록. 없는 파일도 싣는다 — 새로 생긴 것도 바뀐 것이다."""
-    mod = os.path.relpath(module_dir(repo, module), repo) if module.strip(":") else ""
+    mod = os.path.relpath(module_dir(repo, module), repo).replace(os.sep, "/") if module.strip(":") else ""
     own = [mod + "/build.gradle.kts", mod + "/build.gradle"] if mod else []   # 루트 프로젝트(":")는 루트 파일이 곧 제 것이다
     return own + list(ROOT_BUILD_FILES)
 
@@ -318,7 +327,8 @@ def build_files_changed(path, d):
         repo = d["repo"]
         return [rel for rel in build_files(repo, module) if _digest(os.path.join(repo, rel)) != marks.get(rel)]
     mark = "/%s/build/" % module.strip(":").replace(":", "/")
-    roots = [q[:q.index(mark)] for q in d.get("projectClassPath", []) if mark in q]
+    paths = (q.replace(os.sep, "/") for q in d.get("projectClassPath", []))
+    roots = [q[:q.index(mark)] for q in paths if mark in q]
     if not roots:
         return []
     repo, at = roots[0], os.path.getmtime(path)
@@ -341,7 +351,7 @@ REMEMBERED = "resources-from.json"
 def _app_holds(projects_dir, module):
     """{앱 모듈: 그 앱의 덤프가 이 모듈을 담는가}. 덤프가 없는 앱은 싣지 않는다(모른다).
     파일 이름이 아니라 덤프의 project 로 앱을 가린다 — 접두로 가르면 app- 이 app-nia-catalog- 에도 걸린다."""
-    seg = "/%s/build/" % module.lstrip(":").replace(":", "/")
+    seg = module.lstrip(":").replace(":", "/")
     holds = {}
     if not os.path.isdir(projects_dir):
         return holds
@@ -356,7 +366,7 @@ def _app_holds(projects_dir, module):
         app = d.get("project")
         if app:
             at = (d.get("moduleDirs") or {}).get(module)
-            holds[app] = holds.get(app, False) or any(q.startswith(at + "/build/") if at else seg in q
+            holds[app] = holds.get(app, False) or any(module_output(q, at, seg)
                                                       for q in d.get("projectClassPath", []))
     return holds
 
@@ -371,8 +381,8 @@ def dump_hosts(path, repo, module):
     except Exception:
         return False
     d = module_dir(repo, module)
-    pres = {d + "/build/", os.path.realpath(d) + "/build/"}
-    return any(any(q.startswith(p) for p in pres) and os.path.exists(q) for q in cp)
+    pres = {os.path.normpath(p) + os.sep + "build" + os.sep for p in (d, os.path.realpath(d))}
+    return any(any(os.path.normpath(q).startswith(p) for p in pres) and os.path.exists(q) for q in cp)
 
 
 def remembered(projects_dir, module):
@@ -597,7 +607,7 @@ def with_ask(out, missing, home):
         if sandbox.get("restartNeeded"):
             out["tell"] = say("sandbox-restart")
         else:
-            out["ask"] = say("sandbox", config=sandbox.get("config", ""), root=os.path.join(home, ".prevue"))
+            out["ask"] = say("sandbox", config=sandbox.get("config", ""), root=os.path.join(home, ".prevue").replace(os.sep, "/"))
             out["tell"] = say("sandbox-restart")
         return out
     if "network" in missing:
@@ -673,9 +683,9 @@ def codex_sandbox(env):
     m = re.search(r"^\[sandbox_workspace_write\][ \t]*$(.*?)(?=^\[|\Z)", text, re.M | re.S)
     body = (m.group(1) if m else "") + "\n" + "\n".join(re.findall(r"^sandbox_workspace_write\.(.*)$", text, re.M))
     net = re.search(r"^\s*network_access\s*=\s*true\b", body, re.M) is not None
-    prevue_home = os.path.join(home, ".prevue")
+    prevue_home = os.path.join(home, ".prevue").replace(os.sep, "/")
     roots = re.search(r"^\s*writable_roots\s*=\s*\[(.*?)\]", body, re.M | re.S)
-    writable = roots is not None and any(r.rstrip("/") in (prevue_home, "~/.prevue") for r in re.findall(r'"([^"]*)"', roots.group(1)))
+    writable = roots is not None and any(r.replace(os.sep, "/").rstrip("/") in (prevue_home, "~/.prevue") for r in re.findall(r'"([^"]*)"', roots.group(1)))
     s = {"agent": "codex", "networkDisabled": True, "configured": net and writable, "config": cfg}
     # 설정이 들어갔어도 이 셸은 아직 막혀 있다 — 재시작 전이다. missing 에 두어야 응답의 tell 이 재시작을 안내한다.
     if net and writable:
@@ -720,7 +730,7 @@ def release_of(root):
     판이 같으면 같은 태그에서 받은 같은 코드다. 개발 체크아웃 · 워크트리 · --plugin-dir 은 이 모양이 아니라 경로로만 같다.
     agy 는 판 없는 폴더(~/.gemini/config/plugins/<폴더>)에 깔고 마켓플레이스 설치에만 installed_version.json 을 남긴다 —
     로컬 폴더에서 깐 것은 개발본일 수 있어 경로로만 같다."""
-    real = os.path.realpath(root)
+    real = os.path.realpath(root).replace(os.sep, "/")
     m = re.search(r"/plugins/cache/prevue/prevue/([^/]+)$", real)
     if m:
         return m.group(1)

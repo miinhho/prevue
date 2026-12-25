@@ -140,15 +140,23 @@ def run(record, log, runs, command, argv):
     signal.signal(signal.SIGTERM, lambda *_: why.append("Stopped"))
     signal.signal(signal.SIGINT, lambda *_: why.append("Stopped"))
     t0 = time.time()
+    stop_file = record + f".{os.getpid()}.stop"
     child = subprocess.Popen(argv, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=sys.stdout)
     chunks = []
     reader = threading.Thread(target=lambda: chunks.append(child.stdout.read().decode("utf-8", "replace")), daemon=True)
     reader.start()
     while child.poll() is None:
+        if os.name == "nt" and not why and os.path.exists(stop_file):
+            drop(stop_file)
+            why.append("Stopped")
+            child.terminate()
         if not why and time.time() - t0 > cap:
             why.append("TimedOut")
             try:
-                os.killpg(os.getpgrp(), signal.SIGTERM)
+                if os.name == "nt":
+                    child.terminate()
+                else:
+                    os.killpg(os.getpgrp(), signal.SIGTERM)
             except OSError:
                 pass
         time.sleep(0.2)
@@ -225,7 +233,11 @@ def stop(records, root="", home="", shared=""):
         pid = d.get("pid")
         if isinstance(pid, int) and pid > 0:
             try:
-                os.killpg(pid, signal.SIGTERM)
+                if os.name == "nt":
+                    with open(str(record) + f".{pid}.stop", "w"):
+                        pass
+                else:
+                    os.killpg(pid, signal.SIGTERM)
             except OSError:
                 pass
             pids.append((record, pid))
@@ -235,6 +247,8 @@ def stop(records, root="", home="", shared=""):
         pids = [(r, p) for r, p in pids if signal0(p) != "esrch"]
         time.sleep(0.2)
     for record, pid in pids:
+        if os.name == "nt":
+            continue
         try:
             os.killpg(pid, signal.SIGKILL)
         except OSError:

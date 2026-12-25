@@ -45,6 +45,9 @@ class Job:
                     self.end(self.child)
 
     def end(self, child):
+        if os.name == "nt":
+            child.terminate()
+            return
         signal_group(child, signal.SIGTERM)
         timer = threading.Timer(GRACE_SECONDS, signal_group, (child, signal.SIGKILL))
         timer.daemon = True

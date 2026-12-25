@@ -139,6 +139,8 @@ def serve(directory):
     (directory / "server.json").write_text(json.dumps({"port": server.server_port, "pid": os.getpid()}))
     try:
         while time.monotonic() < deadline:
+            if os.name == "nt" and (directory / "stop").exists():
+                break
             server.handle_request()
             current = read_state(directory)
             if current.get("finished") and acknowledged is not None and time.monotonic() - acknowledged > 10:
@@ -151,6 +153,9 @@ def serve(directory):
 
 
 def process_alive(pid):
+    if os.name == "nt":
+        from launcher.server_records import signal0
+        return signal0(pid) != "esrch"
     try:
         os.kill(pid, 0)
         return True
@@ -166,6 +171,9 @@ def target_file(mode, given):
 def open_browser(url, disabled):
     if disabled or os.environ.get("CODEX_SANDBOX") == "seatbelt":
         return False
+    if os.name == "nt":
+        import webbrowser
+        return webbrowser.open(url)
     command = shutil.which("open") or shutil.which("xdg-open")
     if not command:
         return False
@@ -191,6 +199,9 @@ def stop_servers():
     for directory in (home / "preparations").glob("request-*"):
         try:
             if read_state(directory).get("root") != str(ROOT):
+                continue
+            if os.name == "nt":
+                (directory / "stop").touch()
                 continue
             info = json.loads((directory / "server.json").read_text())
             process = subprocess.run(["ps", "-p", str(info["pid"]), "-o", "args="], capture_output=True, text=True).stdout
@@ -262,7 +273,10 @@ def run(mode, port, given, call):
         nonlocal interrupted
         interrupted = True
         if child and child.poll() is None:
-            os.killpg(child.pid, signal.SIGTERM)
+            if os.name == "nt":
+                child.terminate()
+            else:
+                os.killpg(child.pid, signal.SIGTERM)
 
     previous_term = signal.signal(signal.SIGTERM, stop)
     previous_int = signal.signal(signal.SIGINT, stop)

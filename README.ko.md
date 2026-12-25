@@ -2,6 +2,8 @@
   <img src="assets/icon.png" width="40" height="40" alt="" align="absmiddle">&nbsp;Prevue
 </h1>
 
+[Windows에서 실행하기 (실험적 지원)](WINDOWS.md)
+
 <p align="center"><b>Android Studio 없이 보는 Compose Preview.</b></p>
 
 <p align="center">저장하면 1초, 브라우저에서 다시 그려집니다.<br>에이전트도 같은 화면을 봅니다.</p>

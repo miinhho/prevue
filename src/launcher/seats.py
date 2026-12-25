@@ -38,7 +38,7 @@ def request(port, path, timeout, body=None, fail=False, run=subprocess.run):
 
 
 def repo_key(path):
-    return str(path).replace("/", "_").removeprefix("_")
+    return plan.repo_key(str(path))
 
 
 def working_directory():
@@ -74,14 +74,14 @@ def repo_root(path):
     if not folder.is_dir():
         folder = folder.parent
     for parent in (folder, *folder.parents):
-        if os.access(parent / "gradlew", os.X_OK):
+        if os.access(parent / ("gradlew.bat" if os.name == "nt" else "gradlew"), os.X_OK):
             return str(parent)
     return None
 
 
 def key_of_status(raw):
     overlay = object_of(raw).get("overlay")
-    match = re.search(r"/\.prevue/projects/([^/]+)/", overlay) if isinstance(overlay, str) else None
+    match = re.search(r"/\.prevue/projects/([^/]+)/", overlay.replace(os.sep, "/")) if isinstance(overlay, str) else None
     return match[1] if match else ""
 
 
@@ -89,7 +89,7 @@ def key_of(paths):
     for path in paths:
         if not os.path.exists(path):
             continue
-        dump = re.search(r"/\.prevue/projects/([^/]+)/", path)
+        dump = re.search(r"/\.prevue/projects/([^/]+)/", str(path).replace(os.sep, "/"))
         if dump:
             return dump[1]
         root = repo_root(path)
@@ -102,7 +102,7 @@ def target_of(paths):
     for path in paths:
         if not os.path.isfile(path):
             continue
-        if "/.prevue/projects/" in path and path.endswith(".json"):
+        if "/.prevue/projects/" in path.replace(os.sep, "/") and path.endswith(".json"):
             value = object_of(read(Path(path)))
             if value:
                 return value.get("project", ""), value.get("variant", "")

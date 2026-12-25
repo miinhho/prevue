@@ -53,6 +53,20 @@ def before_boot(mtime, boot):
 def signal0(pid):
     """kill -0 의 답 — "ok" · "eperm"(있다. 남의 프로세스이거나, 샌드박스가 밖의 프로세스로 가는 신호를 막는다) · "esrch"(없다).
     종료 코드만 보면 eperm 과 esrch 가 같아(셸의 kill 은 둘 다 1) 샌드박스 밖에서 띄운 산 서버가 죽은 것으로 읽힌다."""
+    if os.name == "nt":
+        import _winapi
+        if not 0 < pid <= 0xffffffff:
+            return "esrch"
+        try:
+            handle = _winapi.OpenProcess(0x00100000, False, pid)  # SYNCHRONIZE
+        except PermissionError:
+            return "eperm"
+        except OSError:
+            return "esrch"
+        try:
+            return "ok" if _winapi.WaitForSingleObject(handle, 0) == _winapi.WAIT_TIMEOUT else "esrch"
+        finally:
+            _winapi.CloseHandle(handle)
     try:
         os.kill(pid, 0)
         return "ok"
